@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Rust 1.85.0 with `rustfmt` and `clippy` (installed from `rust-toolchain.toml`).
+- Rust 1.88.0 with `rustfmt` and `clippy` (installed from `rust-toolchain.toml`).
 - Git.
 
 ## Local checks
