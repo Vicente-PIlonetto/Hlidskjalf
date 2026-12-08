@@ -4,7 +4,7 @@ Este MVP envia mouse, teclado, texto e imagens copiadas, além de áudio do Linu
 
 ## Preparar o Linux
 
-Compile a CLI e o daemon com Rust 1.85 ou superior:
+Compile a CLI e o daemon com Rust 1.88 ou superior (versão fixada em `rust-toolchain.toml`):
 
 ```sh
 cargo build -p hlidskjalf-cli -p hlidskjalf-daemon --release --locked
@@ -37,7 +37,7 @@ Libere **UDP 24800**, **TCP 24801** e **UDP 24802** na rede usada. O injetor usa
 
 Fechar a janela mantém o Hliðskjálf em segundo plano. Use o ícone na bandeja do Windows para reabrir ou sair do app.
 
-O portal automático está disponível no app Windows x64. A captura nativa encaminha a tecla Windows como Super e não abre uma janela sobre programas em tela cheia. O compartilhamento da área de transferência aceita texto UTF-8 até 16 KiB; arquivos e imagens ainda não são transferidos. O áudio do Linux é enviado em PCM estéreo a 48 kHz por um fluxo QUIC separado do controle de entrada.
+O portal automático está disponível no app Windows x64. A captura nativa encaminha a tecla Windows como Super e não abre uma janela sobre programas em tela cheia. O compartilhamento da área de transferência aceita texto UTF-8 até 16 KiB; imagens copiadas no Windows também são enviadas ao Linux. O áudio do Linux é enviado em PCM estéreo a 48 kHz por um fluxo QUIC separado do controle de entrada.
 
 ## Controlar este Windows (receptor)
 
@@ -69,6 +69,6 @@ A captura lê o mouse e o teclado diretamente e exige que o usuário esteja no g
 
 ## Gerar o app Windows
 
-No Windows x64, instale Rust 1.85+, Visual Studio C++ Build Tools e NSIS; depois execute `scripts\build-windows.bat`. O instalador Rust fica em `dist\windows-native\Hlidskjalf-Setup-Rust-x64.exe`. A janela usa WebView2 e requer o WebView2 Runtime. O Hliðskjálf inicia na bandeja ao entrar no Windows; essa opção pode ser desativada em Configurações. A instalação fica em `Hlidskjalf` para preservar a versão Electron anterior.
+No Windows x64, instale Rust 1.88+, Visual Studio C++ Build Tools e NSIS; depois execute `scripts\build-windows.bat`. O instalador Rust fica em `dist\windows-native\Hlidskjalf-Setup-Rust-x64.exe`. A janela usa WebView2 e requer o WebView2 Runtime. O Hliðskjálf inicia na bandeja ao entrar no Windows; essa opção pode ser desativada em Configurações. A instalação fica em `Hlidskjalf` para preservar a versão Electron anterior.
 
 Em Linux, `cargo xwin build --target x86_64-pc-windows-msvc -p hlidskjalf-desktop -p hlidskjalf-cli -p hlidskjalf-daemon -p hlidskjalf-input-windows --release --locked` gera os binários Windows. Em seguida, `makensis installers/windows/Hlidskjalf.nsi` gera o instalador nativo.
