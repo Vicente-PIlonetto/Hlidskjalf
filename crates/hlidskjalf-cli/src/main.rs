@@ -29,6 +29,8 @@ enum WindowInput {
     },
     Key {
         code: u32,
+        #[serde(default)]
+        scancode: u32,
         pressed: bool,
     },
     EnterScreen {
@@ -74,8 +76,12 @@ impl TryFrom<WindowInput> for Message {
                 horizontal,
                 vertical,
             }),
-            WindowInput::Key { code, pressed } => Self::Key(hlidskjalf_proto::Key {
-                scancode: 0,
+            WindowInput::Key {
+                code,
+                scancode,
+                pressed,
+            } => Self::Key(hlidskjalf_proto::Key {
+                scancode,
                 keycode: code,
                 pressed,
                 modifiers: 0,
@@ -442,6 +448,21 @@ mod file_clipboard_tests {
             Message::try_from(chunk)?,
             Message::ClipboardData(_)
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn preserves_physical_keys_and_accepts_legacy_key_events() -> anyhow::Result<()> {
+        let physical: WindowInput =
+            serde_json::from_str(r#"{"type":"key","code":65570,"scancode":41,"pressed":true}"#)?;
+        let legacy: WindowInput =
+            serde_json::from_str(r#"{"type":"key","code":39,"pressed":false}"#)?;
+        assert!(
+            matches!(Message::try_from(physical)?, Message::Key(key) if key.scancode == 41 && key.keycode == 65570 && key.pressed)
+        );
+        assert!(
+            matches!(Message::try_from(legacy)?, Message::Key(key) if key.scancode == 0 && key.keycode == 39 && !key.pressed)
+        );
         Ok(())
     }
 }

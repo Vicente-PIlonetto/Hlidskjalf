@@ -35,7 +35,7 @@ mod windows {
 
     enum HookEvent {
         Motion(i32, i32),
-        Key(u32, bool),
+        Key(u32, u32, bool),
         Button(u32, bool),
         Scroll(i32, i32),
         Return,
@@ -259,7 +259,8 @@ mod windows {
                     active.remove(&physical)
                 }
             }) {
-                send(HookEvent::Key(mapped, pressed));
+                let scancode = key.scanCode | if extended { 0xe000 } else { 0 };
+                send(HookEvent::Key(mapped, scancode, pressed));
             }
             return 1;
         }
@@ -539,11 +540,11 @@ mod windows {
                     HookEvent::Motion(dx, dy) => {
                         writeln!(output, "{{\"type\":\"mouseMove\",\"dx\":{dx},\"dy\":{dy}}}")?;
                     }
-                    HookEvent::Key(code, pressed) => {
+                    HookEvent::Key(code, scancode, pressed) => {
                         if (pressed && held.insert(code)) || (!pressed && held.remove(&code)) {
                             writeln!(
                                 output,
-                                "{{\"type\":\"key\",\"code\":{code},\"pressed\":{pressed}}}"
+                                "{{\"type\":\"key\",\"code\":{code},\"scancode\":{scancode},\"pressed\":{pressed}}}"
                             )?;
                         }
                     }

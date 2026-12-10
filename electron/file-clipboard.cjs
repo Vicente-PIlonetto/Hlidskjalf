@@ -5,9 +5,9 @@ const { promisify } = require('node:util');
 const { createHash } = require('node:crypto');
 
 const execFileAsync = promisify(execFile);
-const MAX_BYTES = 32 * 1024 * 1024;
+const MAX_BYTES = 64 * 1024 * 1024;
 const CHUNK_BYTES = 16 * 1024;
-const SEND_CHUNK_BYTES = 8 * 1024;
+const SEND_CHUNK_BYTES = 16 * 1024;
 
 function validName(name) {
   return typeof name === 'string' && name.length > 0 && Buffer.byteLength(name) <= 240

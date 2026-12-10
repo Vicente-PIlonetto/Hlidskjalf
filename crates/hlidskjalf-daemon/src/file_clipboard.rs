@@ -9,9 +9,10 @@ use hlidskjalf_proto::{ClipboardData, ClipboardOffer, Message};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, Mutex};
 
-const MAX_BYTES: usize = 32 * 1024 * 1024;
+const MAX_BYTES: usize = 64 * 1024 * 1024;
 const CHUNK_BYTES: usize = 16 * 1024;
 const MIME: &str = "application/vnd.hlidskjalf.files";
+const GNOME_FILE_MIME: &str = "x-special/gnome-copied-files";
 
 #[derive(Serialize, Deserialize)]
 struct FileEntry {
@@ -90,17 +91,21 @@ pub async fn read_selection() -> Result<Option<(String, Vec<PathBuf>)>> {
             .output(),
     )
     .await??;
-    if !types.status.success()
-        || !String::from_utf8_lossy(&types.stdout)
-            .lines()
-            .any(|line| line == "text/uri-list")
-    {
+    if !types.status.success() {
         return Ok(None);
     }
+    let offered = String::from_utf8_lossy(&types.stdout);
+    let mime = if offered.lines().any(|line| line == GNOME_FILE_MIME) {
+        GNOME_FILE_MIME
+    } else if offered.lines().any(|line| line == "text/uri-list") {
+        "text/uri-list"
+    } else {
+        return Ok(None);
+    };
     let output = tokio::time::timeout(
         Duration::from_secs(1),
         tokio::process::Command::new("wl-paste")
-            .args(["--no-newline", "--type", "text/uri-list"])
+            .args(["--no-newline", "--type", mime])
             .output(),
     )
     .await??;
@@ -109,7 +114,15 @@ pub async fn read_selection() -> Result<Option<(String, Vec<PathBuf>)>> {
     }
     let signature = String::from_utf8(output.stdout)?;
     let mut paths = Vec::new();
-    for line in signature
+    let uri_list = if mime == GNOME_FILE_MIME {
+        signature
+            .strip_prefix("copy\n")
+            .or_else(|| signature.strip_prefix("cut\n"))
+            .ok_or_else(|| anyhow::anyhow!("invalid GNOME file selection"))?
+    } else {
+        signature.as_str()
+    };
+    for line in uri_list
         .lines()
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
     {
@@ -147,7 +160,7 @@ pub async fn send_files(sender: &broadcast::Sender<Message>, paths: &[PathBuf]) 
         let size = usize::try_from(metadata.len()).context("file too large")?;
         total = total.checked_add(size).context("file set too large")?;
         if total > MAX_BYTES - 16 * 1024 {
-            bail!("clipboard files exceed 32 MiB");
+            bail!("clipboard files exceed 64 MiB");
         }
         entries.push(FileEntry {
             name: name.into(),
@@ -167,7 +180,7 @@ pub async fn send_files(sender: &broadcast::Sender<Message>, paths: &[PathBuf]) 
         archive.extend_from_slice(&content);
     }
     if archive.len() > MAX_BYTES {
-        bail!("clipboard files exceed 32 MiB");
+        bail!("clipboard files exceed 64 MiB");
     }
     let transfer_id = SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros() as u64;
     let count = archive.len().div_ceil(CHUNK_BYTES) as u32;
@@ -247,11 +260,12 @@ pub async fn save_files(
         uris.push_str("\r\n");
     }
     use tokio::io::AsyncWriteExt;
-    let mime = if image { "image/png" } else { "text/uri-list" };
+    let mime = if image { "image/png" } else { GNOME_FILE_MIME };
+    let copied_files = format!("copy\n{uris}");
     let clipboard_bytes = if image {
         &archive[4 + header_size..]
     } else {
-        uris.as_bytes()
+        copied_files.as_bytes()
     };
     let mut child = tokio::process::Command::new("wl-copy")
         .args(["--type", mime])
@@ -264,13 +278,42 @@ pub async fn save_files(
     if !status.success() {
         bail!("could not set Wayland file clipboard");
     }
-    *last_files.lock().await = if image { None } else { Some(uris) };
+    *last_files.lock().await = if image { None } else { Some(copied_files) };
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{send_files, valid_name, IncomingFiles};
+    use super::{send_files, valid_name, IncomingFiles, CHUNK_BYTES, MIME};
+    use hlidskjalf_proto::{ClipboardData, ClipboardOffer, Message};
+
+    #[test]
+    fn accepts_file_transfer_larger_than_old_limit() {
+        let size = 42 * 1024 * 1024;
+        let chunk_count = size / CHUNK_BYTES;
+        let mut incoming = IncomingFiles::default();
+        let offer = ClipboardOffer {
+            transfer_id: 42,
+            mime_type: MIME.into(),
+            total_size: size as u64,
+            chunk_count: chunk_count as u32,
+        };
+        assert!(incoming.accept(Message::ClipboardOffer(offer)).is_none());
+        for index in 0..chunk_count {
+            let completed = incoming.accept(Message::ClipboardData(ClipboardData {
+                transfer_id: 42,
+                chunk_index: index as u32,
+                data: vec![0; CHUNK_BYTES],
+                final_chunk: index + 1 == chunk_count,
+            }));
+            if index + 1 == chunk_count {
+                assert_eq!(completed.map(|(_, bytes)| bytes.len()), Some(size));
+            } else {
+                assert!(completed.is_none());
+            }
+        }
+    }
+
     #[test]
     fn rejects_paths_and_control_characters() {
         assert!(valid_name("documento.txt"));

@@ -742,7 +742,7 @@ fn is_input_event(event: &Message) -> bool {
 fn is_client_event(event: &Message) -> bool {
     is_input_event(event)
         || matches!(event, Message::ClipboardText(text) if text.len() <= MAX_CLIPBOARD_BYTES)
-        || matches!(event, Message::ClipboardOffer(offer) if offer.total_size <= 32 * 1024 * 1024 && offer.chunk_count <= 4096 && offer.mime_type == "application/vnd.hlidskjalf.files")
+        || matches!(event, Message::ClipboardOffer(offer) if offer.total_size <= 64 * 1024 * 1024 && offer.chunk_count <= 4096 && offer.mime_type == "application/vnd.hlidskjalf.files")
         || matches!(event, Message::ClipboardData(chunk) if chunk.data.len() <= 16 * 1024)
         || matches!(event, Message::AudioControl(_))
 }
