@@ -18,6 +18,7 @@
 
 ### Fixed
 
+- Update vulnerable `cookie`, `serde_json`, and `url` dependencies to patched releases.
 - Shift symbols such as braces and double quotes reach VS Code on the remote computer.
 - File clipboard transfer from Windows to Linux supports files up to 64 MiB.
 - The release workflow attaches its files to a release that already exists for the tag instead of failing.
