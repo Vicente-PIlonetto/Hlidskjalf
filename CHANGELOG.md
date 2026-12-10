@@ -2,8 +2,11 @@
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-10
+
 ### Added
 
+- The portal color can be chosen in the Windows editor and is used for the edge marker and crossing glow.
 - A gold glow runs along the portal edge when the cursor crosses into the other computer, and spreads back out when control returns. It follows Windows' "Animation effects" setting.
 - Gold accent (Draupnir gold, against the silver grays of Valaskjálf) on the brand, active page, primary actions, switches, and the portal marker, in the Windows and Linux apps.
 - The portal editor redraws itself when Windows reports a new monitor layout.
@@ -15,6 +18,9 @@
 
 ### Fixed
 
+- Update vulnerable `cookie`, `serde_json`, and `url` dependencies to patched releases.
+- Shift symbols such as braces and double quotes reach VS Code on the remote computer.
+- File clipboard transfer from Windows to Linux supports files up to 64 MiB.
 - The release workflow attaches its files to a release that already exists for the tag instead of failing.
 
 ## [0.1.1] - 2026-11-19

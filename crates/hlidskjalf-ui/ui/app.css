@@ -98,14 +98,15 @@ h1 { margin-bottom: 8px; font-size: clamp(28px, 3vw, 38px); line-height: 1.2; fo
 .portal-fields { display: grid; align-content: start; gap: 8px; }
 .portal-fields label { margin-top: 8px; color: var(--gray-8); font-size: 12px; font-weight: 600; }
 .portal-fields select { min-height: 44px; padding: 0 10px; border: 1px solid var(--gray-4); background: var(--gray-2); }
+.portal-fields input[type="color"] { width: 100%; height: 44px; padding: 4px; border: 1px solid var(--gray-4); border-radius: 0; background: var(--gray-2); cursor: pointer; }
 .portal-fields-label { margin-top: 8px; color: var(--gray-8); font-size: 12px; font-weight: 600; }
 .portal-layout { position: relative; min-height: 300px; overflow: hidden; border: 1px solid var(--gray-3); background: var(--gray-2); touch-action: none; user-select: none; }
 .portal-display { position: absolute; top: 0; left: 0; display: grid; overflow: hidden; place-items: center; border: 2px solid var(--gray-9); background: var(--gray-3); color: var(--gray-9); font-size: 13px; font-weight: 600; line-height: 1.2; text-align: center; }
 .portal-display small { display: block; color: var(--gray-7); font-size: 11px; font-weight: 400; }
 .portal-remote { z-index: 2; border-color: var(--gray-6); background: var(--gray-1); color: var(--gray-8); cursor: grab; }
 .portal-remote.is-dragging { z-index: 3; cursor: grabbing; opacity: .85; }
-.portal-remote:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.portal-marker { position: absolute; top: 0; left: 0; z-index: 1; background: var(--accent); box-shadow: 0 0 12px var(--accent); }
+.portal-remote:focus-visible { outline: 2px solid var(--portal-color, var(--accent)); outline-offset: 2px; }
+.portal-marker { position: absolute; top: 0; left: 0; z-index: 1; background: var(--portal-color, var(--accent)); }
 .input-settings-panel { display: grid; gap: 0; width: min(660px, 100%); margin: 28px 0 18px; padding: 8px 24px; border: 1px solid var(--gray-3); background: var(--gray-1); }
 .input-setting { display: grid; gap: 10px; padding: 22px 0; border-bottom: 1px solid var(--gray-3); }
 .input-setting:last-of-type { border-bottom: 0; }
@@ -266,10 +267,9 @@ footer { display: flex; justify-content: space-between; gap: 16px; padding-top: 
   .status-card[data-state="remoteConnected"] .status-indicator::after,
   .status-card[data-state="portalActive"] .status-indicator::after { animation: bifrost 480ms ease-out 2; }
   .portal-marker { animation: kindle 1.6s ease-in-out infinite; }
-  /* The cursor crossed: the portal flares gold, like the glow drawn on the monitor edge. */
-  @keyframes cross { 0% { opacity: 1; box-shadow: 0 0 0 var(--accent); } 30% { box-shadow: 0 0 28px 6px var(--accent-strong); } 100% { opacity: 1; box-shadow: 0 0 12px var(--accent); } }
+  @keyframes cross { 0%, 100% { opacity: 1; } 30% { opacity: .5; } }
   body[data-edge="active"] .portal-marker { animation: cross 560ms ease-out both; }
-  body[data-edge="active"] .portal-remote { border-color: var(--accent); }
+  body[data-edge="active"] .portal-remote { border-color: var(--portal-color, var(--accent)); }
   .toast:not([hidden]) { animation: surface 200ms ease-out both; }
 }
 

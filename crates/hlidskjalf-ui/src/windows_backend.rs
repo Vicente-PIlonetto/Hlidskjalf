@@ -66,7 +66,7 @@ pub(super) struct Backend {
     data_dir: PathBuf,
     displays: Arc<Mutex<Vec<DisplayInfo>>>,
     edge_active: Arc<AtomicBool>,
-    active_portal: Arc<Mutex<Option<Portal>>>,
+    active_portal: Arc<Mutex<Option<(Portal, windows_portal_glow::PortalColor)>>>,
     motion: Arc<Mutex<Option<Arc<Mutex<Child>>>>>,
     edge_cooldown: Arc<Mutex<Instant>>,
     last_clipboard: Arc<Mutex<String>>,
@@ -600,8 +600,11 @@ impl Backend {
         {
             bail!("Invalid screen edge configuration");
         }
-        let config =
-            json!({"displayId": display_id, "side": side, "start": start, "length": length});
+        let color = config.get("color").and_then(Value::as_str);
+        if color.is_some_and(|value| windows_portal_glow::PortalColor::from_hex(value).is_none()) {
+            bail!("Invalid portal color");
+        }
+        let config = json!({"displayId": display_id, "side": side, "start": start, "length": length, "color": color.unwrap_or("#d6a84a")});
         self.state
             .lock()
             .map_err(|_| anyhow::anyhow!("state unavailable"))?
@@ -930,17 +933,22 @@ impl Backend {
             };
             let screens: Vec<ScreenRect> = displays.iter().map(DisplayInfo::rect).collect();
             if let Some(position) = portal_edge::crossing(&screens, &portal, old, point) {
-                self.start_edge(portal, position);
+                let color = config
+                    .get("color")
+                    .and_then(Value::as_str)
+                    .and_then(windows_portal_glow::PortalColor::from_hex)
+                    .unwrap_or(windows_portal_glow::PortalColor::DEFAULT);
+                self.start_edge(portal, position, color);
             }
         }
     }
 
-    fn start_edge(&self, portal: Portal, position: u16) {
+    fn start_edge(&self, portal: Portal, position: u16, color: windows_portal_glow::PortalColor) {
         if self.edge_active.swap(true, Ordering::SeqCst) {
             return;
         }
         if let Ok(mut active) = self.active_portal.lock() {
-            *active = Some(portal);
+            *active = Some((portal, color));
         }
         let side = portal.side.as_str();
         let settings = self
@@ -1025,7 +1033,11 @@ impl Backend {
                 match line.as_str() {
                     "HLIDSKJALF_MOTION_READY" => {
                         ready = true;
-                        windows_portal_glow::show(portal, windows_portal_glow::Direction::Leave);
+                        windows_portal_glow::show(
+                            portal,
+                            windows_portal_glow::Direction::Leave,
+                            color,
+                        );
                         backend.send_input(
                             json!({"type":"enterScreen","edge":side,"position":position}),
                         );
@@ -1055,13 +1067,13 @@ impl Backend {
             return;
         }
         self.send_input(json!({"type":"leaveScreen"}));
-        if let Some(portal) = self
+        if let Some((portal, color)) = self
             .active_portal
             .lock()
             .ok()
             .and_then(|mut active| active.take())
         {
-            windows_portal_glow::show(portal, windows_portal_glow::Direction::Return);
+            windows_portal_glow::show(portal, windows_portal_glow::Direction::Return, color);
         }
         if let Ok(mut state) = self.state.lock() {
             state.mouse_remainder = (0.0, 0.0);

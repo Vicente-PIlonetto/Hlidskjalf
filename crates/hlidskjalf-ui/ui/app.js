@@ -441,7 +441,12 @@ async function setupPortalEditor() {
   const remoteElement = document.querySelector("#portal-remote");
   const marker = document.querySelector("#portal-marker");
   const sizeSelect = document.querySelector("#portal-remote-size");
+  const colorInput = document.querySelector("#portal-color");
   const saved = settings.portal || {};
+  const defaultColor = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
+  let color = /^#[0-9a-f]{6}$/i.test(saved.color || "") ? saved.color : defaultColor;
+  colorInput.value = color;
+  layout.style.setProperty("--portal-color", color);
   let size = remoteSizes.includes(saved.remoteSize) ? saved.remoteSize : "1920x1080";
   sizeSelect.value = size;
   const dimensions = () => size.split("x").map(Number);
@@ -511,7 +516,7 @@ async function setupPortalEditor() {
   };
   const save = async () => {
     if (!placement) return;
-    const portal = { displayId: placement.display.id, side: placement.side, start: placement.start, length: placement.length };
+    const portal = { displayId: placement.display.id, side: placement.side, start: placement.start, length: placement.length, color };
     await window.hlidskjalfDesktop.configureEdge(portal);
     settings.portal = { ...portal, remoteX: placement.x, remoteY: placement.y, remoteSize: size };
     saveSettings();
@@ -574,6 +579,14 @@ async function setupPortalEditor() {
     size = remoteSizes.includes(sizeSelect.value) ? sizeSelect.value : "1920x1080";
     [width, height] = dimensions();
     commit(placement ? { x: placement.x, y: placement.y } : legacyRemotePoint(displays, {}, width, height));
+  });
+  colorInput.addEventListener("input", () => {
+    color = colorInput.value;
+    layout.style.setProperty("--portal-color", color);
+  });
+  colorInput.addEventListener("change", () => {
+    color = colorInput.value;
+    void save().catch((error) => setRemoteStatus("remoteSetupError", desktopError(error)));
   });
   new ResizeObserver(() => render()).observe(layout);
   /** Windows reported a new monitor layout: redraw it and keep the portal on a valid edge. */
