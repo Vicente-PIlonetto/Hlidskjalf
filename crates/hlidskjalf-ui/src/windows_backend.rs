@@ -736,7 +736,7 @@ impl Backend {
     }
 
     fn clipboard_poll_loop(&self) {
-        let mut last_image_sequence = 0;
+        let mut last_binary_sequence = 0;
         loop {
             thread::sleep(Duration::from_millis(500));
             let enabled = self
@@ -755,9 +755,14 @@ impl Backend {
             }
             // SAFETY: This reads the current clipboard change counter only.
             let sequence = unsafe { GetClipboardSequenceNumber() };
-            if sequence != 0 && sequence != last_image_sequence {
+            if sequence != 0 && sequence != last_binary_sequence {
+                if let Some(paths) = crate::windows_clipboard::read_file_paths() {
+                    last_binary_sequence = sequence;
+                    self.send_clipboard_files(paths);
+                    continue;
+                }
                 if let Some(image) = crate::windows_clipboard::read_image() {
-                    last_image_sequence = sequence;
+                    last_binary_sequence = sequence;
                     self.send_clipboard_image(image);
                     continue;
                 }
@@ -765,7 +770,7 @@ impl Backend {
             let Some(text) = get_clipboard_text() else {
                 continue;
             };
-            last_image_sequence = sequence;
+            last_binary_sequence = sequence;
             if text.len() > 16384 {
                 continue;
             }
@@ -788,6 +793,41 @@ impl Backend {
     }
 
     fn send_clipboard_image(&self, image: Vec<u8>) {
+        self.queue_clipboard_archive(move || {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+            let name = format!("Screenshot-{}.png", now.as_secs());
+            build_clipboard_archive(vec![(name, image, true)])
+        });
+    }
+
+    fn send_clipboard_files(&self, paths: Vec<PathBuf>) {
+        self.queue_clipboard_archive(move || {
+            let mut files = Vec::with_capacity(paths.len());
+            let mut total = 0usize;
+            for path in paths {
+                let name = path.file_name()?.to_str()?.to_owned();
+                if !valid_clipboard_filename(&name) {
+                    return None;
+                }
+                let metadata = fs::metadata(&path).ok()?;
+                if !metadata.is_file() {
+                    return None;
+                }
+                let size = usize::try_from(metadata.len()).ok()?;
+                total = total.checked_add(size)?;
+                if total > 32 * 1024 * 1024 - 16 * 1024 {
+                    return None;
+                }
+                files.push((name, fs::read(path).ok()?, false));
+            }
+            build_clipboard_archive(files)
+        });
+    }
+
+    fn queue_clipboard_archive<F>(&self, make_archive: F)
+    where
+        F: FnOnce() -> Option<Vec<u8>> + Send + 'static,
+    {
         let generation = self.image_generation.fetch_add(1, Ordering::SeqCst) + 1;
         let image_generation = self.image_generation.clone();
         let image_transfer = self.image_transfer.clone();
@@ -807,22 +847,13 @@ impl Backend {
             if image_generation.load(Ordering::SeqCst) != generation {
                 return;
             }
+            let Some(archive) = make_archive() else {
+                return;
+            };
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default();
             let transfer_id = now.as_micros().min(u64::MAX as u128) as u64;
-            let name = format!("Screenshot-{}.png", now.as_secs());
-            let header = json!([{"name": name, "size": image.len(), "kind": "image"}]).to_string();
-            let Ok(header_len) = u32::try_from(header.len()) else {
-                return;
-            };
-            let mut archive = Vec::with_capacity(4 + header.len() + image.len());
-            archive.extend_from_slice(&header_len.to_le_bytes());
-            archive.extend_from_slice(header.as_bytes());
-            archive.extend_from_slice(&image);
-            if archive.len() > 32 * 1024 * 1024 {
-                return;
-            }
             let chunks = archive.len().div_ceil(8192);
             let offer = json!({"type":"clipboardOffer","transferId":transfer_id,
                 "totalSize":archive.len(),"chunkCount":chunks});
@@ -1055,6 +1086,48 @@ impl Backend {
     }
 }
 
+fn valid_clipboard_filename(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 240
+        && name != "."
+        && name != ".."
+        && !name
+            .chars()
+            .any(|ch| ch == '/' || ch == '\\' || ch.is_control())
+}
+
+fn build_clipboard_archive(files: Vec<(String, Vec<u8>, bool)>) -> Option<Vec<u8>> {
+    if files.is_empty() || files.len() > 16 {
+        return None;
+    }
+    let mut entries = Vec::with_capacity(files.len());
+    let mut size = 0usize;
+    for (name, data, image) in &files {
+        if !valid_clipboard_filename(name) {
+            return None;
+        }
+        size = size.checked_add(data.len())?;
+        entries.push(if *image {
+            json!({"name":name,"size":data.len(),"kind":"image"})
+        } else {
+            json!({"name":name,"size":data.len()})
+        });
+    }
+    let header = serde_json::to_vec(&entries).ok()?;
+    if header.len() > 16 * 1024
+        || size.checked_add(header.len())?.checked_add(4)? > 32 * 1024 * 1024
+    {
+        return None;
+    }
+    let mut archive = Vec::with_capacity(4 + header.len() + size);
+    archive.extend_from_slice(&u32::try_from(header.len()).ok()?.to_le_bytes());
+    archive.extend_from_slice(&header);
+    for (_, data, _) in files {
+        archive.extend_from_slice(&data);
+    }
+    Some(archive)
+}
+
 /// Builds the portal from the saved edge configuration and the current monitor layout.
 fn portal_from_config(displays: &[DisplayInfo], config: &Value) -> Option<Portal> {
     let display_id = config.get("displayId").and_then(Value::as_str)?;
@@ -1213,6 +1286,11 @@ fn valid_input(event: &Value) -> bool {
                 .get("code")
                 .and_then(Value::as_u64)
                 .is_some_and(keycode::is_wire_code)
+                && event.get("scancode").is_none_or(|value| {
+                    value
+                        .as_u64()
+                        .is_some_and(|code| code & !0xe0ff == 0 && (code == 0 || code & 0xff != 0))
+                })
                 && event.get("pressed").and_then(Value::as_bool).is_some()
         }
         _ => false,

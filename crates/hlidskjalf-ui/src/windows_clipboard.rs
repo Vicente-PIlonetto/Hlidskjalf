@@ -1,7 +1,10 @@
+use std::path::PathBuf;
+
 use windows_sys::Win32::System::{
     DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW},
     Memory::{GlobalLock, GlobalSize, GlobalUnlock},
 };
+use windows_sys::Win32::UI::Shell::DragQueryFileW;
 
 const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024 - 16 * 1024;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
@@ -36,6 +39,37 @@ pub(super) fn read_image() -> Option<Vec<u8>> {
     read_format(17)
         .or_else(|| read_format(8))
         .and_then(|dib| encode_dib(&dib))
+}
+
+pub(super) fn read_file_paths() -> Option<Vec<PathBuf>> {
+    let _guard = ClipboardGuard::open()?;
+    // SAFETY: CF_HDROP is owned by the open clipboard throughout these queries.
+    unsafe {
+        let drop = GetClipboardData(15);
+        if drop.is_null() {
+            return None;
+        }
+        let count = DragQueryFileW(drop, u32::MAX, std::ptr::null_mut(), 0);
+        if count == 0 || count > 16 {
+            return None;
+        }
+        let mut paths = Vec::with_capacity(count as usize);
+        for index in 0..count {
+            let length = DragQueryFileW(drop, index, std::ptr::null_mut(), 0);
+            if length == 0 || length > 32767 {
+                return None;
+            }
+            let mut buffer = vec![0u16; length as usize + 1];
+            let copied = DragQueryFileW(drop, index, buffer.as_mut_ptr(), length + 1);
+            if copied != length {
+                return None;
+            }
+            paths.push(PathBuf::from(
+                String::from_utf16(&buffer[..length as usize]).ok()?,
+            ));
+        }
+        Some(paths)
+    }
 }
 
 fn read_format(format: u32) -> Option<Vec<u8>> {

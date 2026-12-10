@@ -157,7 +157,13 @@ mod wayland {
                     let translated_character = (keycode::UNICODE_BASE
                         ..=keycode::UNICODE_BASE + 0x10ffff)
                         .contains(&key.keycode);
-                    if key.pressed && translated_character {
+                    let physical = ((32..=126).contains(&key.keycode)
+                        || translated_character
+                        || (keycode::DEAD_BASE + 0xfe50..=keycode::DEAD_BASE + 0xfe57)
+                            .contains(&key.keycode))
+                    .then(|| physical_keycode(key.scancode))
+                    .flatten();
+                    if key.pressed && translated_character && physical.is_none() {
                         self.transient_keys.insert(key.keycode);
                         device
                             .key(mapped, Direction::Click)
@@ -180,12 +186,13 @@ mod wayland {
                             modifiers.insert(keycode::LEFT_SHIFT);
                         }
                     }
-                    if key.pressed && (!modifiers.is_empty() || caps_applies) {
+                    if key.pressed && (physical.is_some() || !modifiers.is_empty() || caps_applies)
+                    {
                         self.transient_keys.insert(key.keycode);
                         click_with_modifiers(
                             device,
                             mapped,
-                            physical_character_keycode(key.keycode),
+                            physical.or_else(|| physical_character_keycode(key.keycode)),
                             &modifiers,
                         )
                     } else {
@@ -258,6 +265,17 @@ mod wayland {
             48 => Some(19),
             _ => None,
         }
+    }
+
+    fn physical_keycode(scancode: u32) -> Option<u16> {
+        // The common PC set-1 make codes match evdev key numbers. Enigo's raw
+        // Wayland keyboard codes use the XKB offset of eight.
+        let evdev = match scancode {
+            1..=88 => scancode,
+            0x73 => 89, // ABNT2 /? key
+            _ => return None,
+        };
+        u16::try_from(evdev + 8).ok()
     }
 
     fn click_with_modifiers(
@@ -354,6 +372,20 @@ mod wayland {
             311 => Key::F12,
             _ => return None,
         })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::physical_keycode;
+
+        #[test]
+        fn maps_abnt2_symbol_positions_to_wayland_keycodes() {
+            assert_eq!(physical_keycode(0x29), Some(49)); // ' and "
+            assert_eq!(physical_keycode(0x1b), Some(35)); // [ and {
+            assert_eq!(physical_keycode(0x2b), Some(51)); // ] and }
+            assert_eq!(physical_keycode(0x73), Some(97)); // ABNT2 /? key
+            assert_eq!(physical_keycode(0xe038), None); // extended modifier
+        }
     }
 }
 

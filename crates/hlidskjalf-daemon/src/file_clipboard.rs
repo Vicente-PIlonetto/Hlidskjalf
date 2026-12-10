@@ -12,6 +12,7 @@ use tokio::sync::{broadcast, Mutex};
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 const CHUNK_BYTES: usize = 16 * 1024;
 const MIME: &str = "application/vnd.hlidskjalf.files";
+const GNOME_FILE_MIME: &str = "x-special/gnome-copied-files";
 
 #[derive(Serialize, Deserialize)]
 struct FileEntry {
@@ -90,17 +91,21 @@ pub async fn read_selection() -> Result<Option<(String, Vec<PathBuf>)>> {
             .output(),
     )
     .await??;
-    if !types.status.success()
-        || !String::from_utf8_lossy(&types.stdout)
-            .lines()
-            .any(|line| line == "text/uri-list")
-    {
+    if !types.status.success() {
         return Ok(None);
     }
+    let offered = String::from_utf8_lossy(&types.stdout);
+    let mime = if offered.lines().any(|line| line == GNOME_FILE_MIME) {
+        GNOME_FILE_MIME
+    } else if offered.lines().any(|line| line == "text/uri-list") {
+        "text/uri-list"
+    } else {
+        return Ok(None);
+    };
     let output = tokio::time::timeout(
         Duration::from_secs(1),
         tokio::process::Command::new("wl-paste")
-            .args(["--no-newline", "--type", "text/uri-list"])
+            .args(["--no-newline", "--type", mime])
             .output(),
     )
     .await??;
@@ -109,7 +114,15 @@ pub async fn read_selection() -> Result<Option<(String, Vec<PathBuf>)>> {
     }
     let signature = String::from_utf8(output.stdout)?;
     let mut paths = Vec::new();
-    for line in signature
+    let uri_list = if mime == GNOME_FILE_MIME {
+        signature
+            .strip_prefix("copy\n")
+            .or_else(|| signature.strip_prefix("cut\n"))
+            .ok_or_else(|| anyhow::anyhow!("invalid GNOME file selection"))?
+    } else {
+        signature.as_str()
+    };
+    for line in uri_list
         .lines()
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
     {
@@ -247,11 +260,12 @@ pub async fn save_files(
         uris.push_str("\r\n");
     }
     use tokio::io::AsyncWriteExt;
-    let mime = if image { "image/png" } else { "text/uri-list" };
+    let mime = if image { "image/png" } else { GNOME_FILE_MIME };
+    let copied_files = format!("copy\n{uris}");
     let clipboard_bytes = if image {
         &archive[4 + header_size..]
     } else {
-        uris.as_bytes()
+        copied_files.as_bytes()
     };
     let mut child = tokio::process::Command::new("wl-copy")
         .args(["--type", mime])
@@ -264,7 +278,7 @@ pub async fn save_files(
     if !status.success() {
         bail!("could not set Wayland file clipboard");
     }
-    *last_files.lock().await = if image { None } else { Some(uris) };
+    *last_files.lock().await = if image { None } else { Some(copied_files) };
     Ok(())
 }
 

@@ -13,16 +13,17 @@ use windows_sys::Win32::{
     },
     UI::{
         Input::KeyboardAndMouse::{
-            GetKeyState, MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
-            KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE,
-            KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL,
+            GetKeyState, GetKeyboardLayout, MapVirtualKeyExW, MapVirtualKeyW, SendInput,
+            ToUnicodeEx, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
+            KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE,
+            MAPVK_VK_TO_VSC, MAPVK_VSC_TO_VK_EX, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL,
             MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
             MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK,
             MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT,
         },
         WindowsAndMessaging::{
-            GetCursorPos, GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-            SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+            GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId,
+            SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
         },
     },
 };
@@ -41,6 +42,7 @@ pub struct WindowsInjector {
     return_requested: bool,
     pressed_keys: BTreeSet<(u16, bool)>,
     pressed_scancodes: BTreeSet<u32>,
+    text_scancodes: BTreeSet<u32>,
     pressed_buttons: BTreeSet<u8>,
     transient_keys: BTreeSet<u32>,
     pending_dead: Option<u32>,
@@ -60,6 +62,7 @@ impl WindowsInjector {
             return_requested: false,
             pressed_keys: BTreeSet::new(),
             pressed_scancodes: BTreeSet::new(),
+            text_scancodes: BTreeSet::new(),
             pressed_buttons: BTreeSet::new(),
             transient_keys: BTreeSet::new(),
             pending_dead: None,
@@ -77,6 +80,7 @@ impl WindowsInjector {
         self.active_edge = None;
         self.return_requested = false;
         self.transient_keys.clear();
+        self.text_scancodes.clear();
         self.pending_dead = None;
         self.shift.clear();
     }
@@ -154,6 +158,29 @@ impl WindowsInjector {
     fn physical_key(&mut self, scancode: u32, pressed: bool) -> Result<(), InputError> {
         if scancode & !0xe0ff != 0 {
             return Err(InputError::Unsupported("scancode".into()));
+        }
+        if !pressed && self.text_scancodes.remove(&scancode) {
+            return Ok(());
+        }
+        if pressed && self.text_scancodes.contains(&scancode) {
+            return Ok(());
+        }
+        if pressed
+            && self
+                .pressed_scancodes
+                .iter()
+                .any(|code| matches!(*code, 0x2a | 0x36))
+            && !self
+                .pressed_scancodes
+                .iter()
+                .any(|code| matches!(*code, 0x1d | 0xe01d | 0x38 | 0xe038 | 0xe05b | 0xe05c))
+        {
+            if let Some(character) = shifted_punctuation(scancode) {
+                self.pending_dead = None;
+                send_text(character)?;
+                self.text_scancodes.insert(scancode);
+                return Ok(());
+            }
         }
         self.pending_dead = None;
         send_scancode(scancode, pressed)?;
@@ -359,6 +386,42 @@ fn keyboard_input(vk: u16, scan: u16, flags: u32) -> INPUT {
             },
         },
     }
+}
+
+fn shifted_punctuation(scancode: u32) -> Option<char> {
+    if !matches!(
+        scancode,
+        0x02..=0x0d | 0x1a | 0x1b | 0x27..=0x29 | 0x2b | 0x33..=0x35 | 0x56 | 0x73
+    ) {
+        return None;
+    }
+    // Translate with the foreground application's layout, then inject the
+    // resulting character directly so editors receive the shifted symbol.
+    let foreground = unsafe { GetForegroundWindow() };
+    let thread = unsafe { GetWindowThreadProcessId(foreground, std::ptr::null_mut()) };
+    let layout = unsafe { GetKeyboardLayout(thread) };
+    let vk = unsafe { MapVirtualKeyExW(scancode, MAPVK_VSC_TO_VK_EX, layout) };
+    if vk == 0 {
+        return None;
+    }
+    let mut state = [0_u8; 256];
+    state[0x10] = 0x80;
+    let mut output = [0_u16; 4];
+    let length = unsafe {
+        ToUnicodeEx(
+            vk,
+            scancode,
+            state.as_ptr(),
+            output.as_mut_ptr(),
+            output.len() as i32,
+            4,
+            layout,
+        )
+    };
+    (length == 1)
+        .then(|| char::from_u32(u32::from(output[0])))
+        .flatten()
+        .filter(|character| !character.is_control())
 }
 
 /// `scancode` is a PC set-1 make code; 0xE0xx marks the extended prefix.
