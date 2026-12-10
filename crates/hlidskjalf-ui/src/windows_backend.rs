@@ -815,7 +815,7 @@ impl Backend {
                 }
                 let size = usize::try_from(metadata.len()).ok()?;
                 total = total.checked_add(size)?;
-                if total > 32 * 1024 * 1024 - 16 * 1024 {
+                if total > 64 * 1024 * 1024 - 16 * 1024 {
                     return None;
                 }
                 files.push((name, fs::read(path).ok()?, false));
@@ -854,13 +854,13 @@ impl Backend {
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default();
             let transfer_id = now.as_micros().min(u64::MAX as u128) as u64;
-            let chunks = archive.len().div_ceil(8192);
+            let chunks = archive.len().div_ceil(16 * 1024);
             let offer = json!({"type":"clipboardOffer","transferId":transfer_id,
                 "totalSize":archive.len(),"chunkCount":chunks});
-            if session.input.try_send(offer.to_string()).is_err() {
+            if session.input.send(offer.to_string()).is_err() {
                 return;
             }
-            for (index, chunk) in archive.chunks(8192).enumerate() {
+            for (index, chunk) in archive.chunks(16 * 1024).enumerate() {
                 if !session.ready.load(Ordering::SeqCst)
                     || image_generation.load(Ordering::SeqCst) != generation
                 {
@@ -869,7 +869,7 @@ impl Backend {
                 let data = base64::engine::general_purpose::STANDARD.encode(chunk);
                 let event = json!({"type":"clipboardData","transferId":transfer_id,
                     "chunkIndex":index,"data":data,"finalChunk":index+1==chunks});
-                if session.input.try_send(event.to_string()).is_err() {
+                if session.input.send(event.to_string()).is_err() {
                     return;
                 }
                 thread::sleep(Duration::from_millis(5));
@@ -1115,7 +1115,7 @@ fn build_clipboard_archive(files: Vec<(String, Vec<u8>, bool)>) -> Option<Vec<u8
     }
     let header = serde_json::to_vec(&entries).ok()?;
     if header.len() > 16 * 1024
-        || size.checked_add(header.len())?.checked_add(4)? > 32 * 1024 * 1024
+        || size.checked_add(header.len())?.checked_add(4)? > 64 * 1024 * 1024
     {
         return None;
     }

@@ -209,7 +209,11 @@ async fn run_input_server(
                 if matches!(event, Message::ClipboardOffer(_) | Message::ClipboardData(_)) {
                     #[cfg(target_os = "linux")]
                     if clipboard_supported && clipboard_enabled() {
+                        if let Message::ClipboardOffer(offer) = &event {
+                            tracing::info!(bytes = offer.total_size, chunks = offer.chunk_count, "clipboard file transfer offered");
+                        }
                         if let Some((id, data)) = incoming_files.accept(event) {
+                            tracing::info!(bytes = data.len(), "clipboard file transfer received");
                             let last = files_for_events.clone();
                             tokio::spawn(async move {
                                 if let Err(error) = file_clipboard::save_files(id, data, last).await {

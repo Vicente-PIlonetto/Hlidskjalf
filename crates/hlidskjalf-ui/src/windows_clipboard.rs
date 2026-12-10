@@ -6,7 +6,7 @@ use windows_sys::Win32::System::{
 };
 use windows_sys::Win32::UI::Shell::DragQueryFileW;
 
-const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024 - 16 * 1024;
+const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024 - 16 * 1024;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 struct ClipboardGuard;
