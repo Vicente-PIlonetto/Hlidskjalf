@@ -1,4 +1,4 @@
-//! A short gold glow along the portal edge when the cursor crosses it.
+//! A short colored glow along the portal edge when the cursor crosses it.
 //!
 //! The glow is a layered, click-through, topmost popup drawn with per-pixel alpha, so it never
 //! takes focus or input from the window underneath. Windows' "Animation effects" setting off
@@ -28,10 +28,24 @@ use windows_sys::{
 
 use crate::portal_edge::{Portal, Side};
 
-/// Draupnir gold, the same accent as the app (`--accent` in tokens.css).
-const GOLD: (f32, f32, f32) = (214.0, 168.0, 74.0);
-/// Brighter core right at the edge.
-const CORE: (f32, f32, f32) = (255.0, 232.0, 170.0);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PortalColor(pub u8, pub u8, pub u8);
+
+impl PortalColor {
+    pub const DEFAULT: Self = Self(214, 168, 74);
+
+    pub fn from_hex(value: &str) -> Option<Self> {
+        let digits = value.strip_prefix('#')?;
+        if digits.len() != 6 || !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+            return None;
+        }
+        Some(Self(
+            u8::from_str_radix(&digits[0..2], 16).ok()?,
+            u8::from_str_radix(&digits[2..4], 16).ok()?,
+            u8::from_str_radix(&digits[4..6], 16).ok()?,
+        ))
+    }
+}
 /// How far the glow reaches into the monitor, in physical pixels.
 const DEPTH: i32 = 72;
 const DURATION: Duration = Duration::from_millis(560);
@@ -45,12 +59,12 @@ pub enum Direction {
 }
 
 /// Plays the glow on its own thread; returns immediately.
-pub fn show(portal: Portal, direction: Direction) {
+pub fn show(portal: Portal, direction: Direction, color: PortalColor) {
     if !animations_enabled() {
         return;
     }
     thread::spawn(move || {
-        let _ = play(portal, direction);
+        let _ = play(portal, direction, color);
     });
 }
 
@@ -103,7 +117,15 @@ fn smoothstep(t: f32) -> f32 {
 }
 
 /// Fills `pixels` (premultiplied BGRA, top-down) for animation progress `t` in 0..=1.
-fn paint(pixels: &mut [u32], width: i32, height: i32, side: Side, direction: Direction, t: f32) {
+fn paint(
+    pixels: &mut [u32],
+    width: i32,
+    height: i32,
+    side: Side,
+    direction: Direction,
+    color: PortalColor,
+    t: f32,
+) {
     // Leave: flare fast, then the glow is pulled into the edge. Return: it spreads and fades.
     let (strength, reach) = match direction {
         Direction::Leave => (
@@ -133,11 +155,15 @@ fn paint(pixels: &mut [u32], width: i32, height: i32, side: Side, direction: Dir
             let core = (1.0 - distance as f32 / 3.0).max(0.0);
             let alpha = ((glow * 0.85 + core * 0.15).min(1.0) * taper * strength).clamp(0.0, 1.0);
             let mix = core * 0.8;
-            let channel = |base: f32, hot: f32| ((base + (hot - base) * mix) * alpha) as u32;
+            let channel = |base: u8| {
+                let base = f32::from(base);
+                let hot = base + (255.0 - base) * 0.7;
+                ((base + (hot - base) * mix) * alpha) as u32
+            };
             pixels[(row * width + col) as usize] = ((alpha * 255.0) as u32) << 24
-                | channel(GOLD.0, CORE.0) << 16
-                | channel(GOLD.1, CORE.1) << 8
-                | channel(GOLD.2, CORE.2);
+                | channel(color.0) << 16
+                | channel(color.1) << 8
+                | channel(color.2);
         }
     }
 }
@@ -168,7 +194,7 @@ impl Drop for Window {
     }
 }
 
-fn play(portal: Portal, direction: Direction) -> Option<()> {
+fn play(portal: Portal, direction: Direction, color: PortalColor) -> Option<()> {
     let class = window_class()?;
     let (x, y, width, height) = bounds(&portal)?;
     // SAFETY: The class is registered; the window is click-through and never activated.
@@ -237,7 +263,15 @@ fn play(portal: Portal, direction: Direction) -> Option<()> {
     let mut shown = false;
     loop {
         let t = started.elapsed().as_secs_f32() / DURATION.as_secs_f32();
-        paint(pixels, width, height, portal.side, direction, t.min(1.0));
+        paint(
+            pixels,
+            width,
+            height,
+            portal.side,
+            direction,
+            color,
+            t.min(1.0),
+        );
         // SAFETY: All pointers reference live locals; the DC holds the painted DIB.
         unsafe {
             UpdateLayeredWindow(
